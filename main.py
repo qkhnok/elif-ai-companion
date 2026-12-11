@@ -20,26 +20,87 @@ ACCESS_PASSWORD = os.environ.get("ELIF_ACCESS_PASSWORD", "")
 MODEL = "gpt-6-luna"
 
 HISTORY_FILE = Path(__file__).resolve().parent / "elif_hafiza.json"
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
+SUPABASE_SECRET_KEY = os.environ.get("SUPABASE_SECRET_KEY", "")
+
+def supabase_request(method, path, payload=None):
+    if not SUPABASE_URL or not SUPABASE_SECRET_KEY:
+        raise RuntimeError("Supabase ortam değişkenleri eksik.")
+    body = None
+    headers = {
+        "apikey": SUPABASE_SECRET_KEY,
+        "Authorization": "Bearer " + SUPABASE_SECRET_KEY,
+        "Content-Type": "application/json",
+        "Prefer": "resolution=merge-duplicates,return=minimal"
+    }
+    if payload is not None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        SUPABASE_URL + "/rest/v1/elif_state" + path,
+        data=body,
+        headers=headers,
+        method=method
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as response:
+            raw = response.read().decode("utf-8")
+            return json.loads(raw) if raw.strip() else None
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", errors="replace")
+        raise RuntimeError(
+            "Supabase HTTP " + str(e.code) + ": " + detail[:300]
+        )
+
+def load_profile():
+    if SUPABASE_URL and SUPABASE_SECRET_KEY:
+        rows = supabase_request("GET", "?select=profile&id=eq.1")
+        if rows and isinstance(rows[0].get("profile"), dict):
+            return rows[0]["profile"]
+        return {}
+    try:
+        profile_path = Path(__file__).resolve().parent / "elif_bilgiler.json"
+        profile = json.loads(profile_path.read_text(encoding="utf-8"))
+        return profile if isinstance(profile, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 def load_history():
-    try:
-        data = json.loads(HISTORY_FILE.read_text(encoding="utf-8"))
-        if isinstance(data, list):
-            return [
-                item for item in data
-                if isinstance(item, dict)
-                and item.get("role") in ("user", "assistant")
-                and isinstance(item.get("content"), str)
-            ][-500:]
-    except (OSError, ValueError):
-        pass
-    return []
+    if SUPABASE_URL and SUPABASE_SECRET_KEY:
+        rows = supabase_request("GET", "?select=chat_history&id=eq.1")
+        if rows and isinstance(rows[0].get("chat_history"), list):
+            data = rows[0]["chat_history"]
+        else:
+            data = []
+    elif SUPABASE_URL or SUPABASE_SECRET_KEY:
+        raise RuntimeError("Supabase URL veya gizli anahtar eksik.")
+    else:
+        try:
+            data = json.loads(HISTORY_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = []
+    if not isinstance(data, list):
+        return []
+    return [
+        item for item in data
+        if isinstance(item, dict)
+        and item.get("role") in ("user", "assistant")
+        and isinstance(item.get("content"), str)
+    ][-500:]
 
 def save_history(messages):
-    HISTORY_FILE.write_text(
-        json.dumps(messages[-500:], ensure_ascii=False, indent=2),
-        encoding="utf-8"
-    )
+    clean = messages[-500:]
+    if SUPABASE_URL and SUPABASE_SECRET_KEY:
+        supabase_request(
+            "POST", "?on_conflict=id",
+            {"id": 1, "chat_history": clean, "profile": load_profile()}
+        )
+    elif SUPABASE_URL or SUPABASE_SECRET_KEY:
+        raise RuntimeError("Supabase URL veya gizli anahtar eksik.")
+    else:
+        HISTORY_FILE.write_text(
+            json.dumps(clean, ensure_ascii=False, indent=2),
+            encoding="utf-8"
+        )
 
 
 HTML = r"""
@@ -275,7 +336,11 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if self.path == "/history":
-            self.send_json(200, {"messages": load_history()})
+            try:
+                self.send_json(200, {"messages": load_history()})
+            except Exception as e:
+                print("SUPABASE HAFIZA OKUMA HATASI:", str(e)[:500], flush=True)
+                self.send_json(503, {"error": "Bulut hafızasına ulaşılamadı."})
             return
 
         if self.path != "/":
@@ -332,13 +397,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(400, {"error": "Geçerli bir kullanıcı mesajı gerekli."})
                 return
 
-            try:
-                profile_path = Path(__file__).resolve().parent / "elif_bilgiler.json"
-                profile = json.loads(profile_path.read_text(encoding="utf-8"))
-                if not isinstance(profile, dict):
-                    profile = {}
-            except (OSError, ValueError):
-                profile = {}
+            profile = load_profile()
 
             payload = {
                 "model": MODEL,

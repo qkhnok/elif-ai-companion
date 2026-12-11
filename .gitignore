@@ -8,3 +8,8 @@ elif_bilgiler.json
 main_bulut_oncesi.py
 *_yedek.py
 main_bulut_oncesi.py
+
+# Yerel yedekler ve geçici düzenleme dosyaları
+main_son_calısan.py
+main_supabase_oncesi.py
+elif_supabase_patch.py
