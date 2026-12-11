@@ -1,0 +1,10 @@
+.env
+venv/
+__pycache__/
+*.pyc
+elif_hafiza.json
+elif_bilgiler.json
+*_yedek.py
+main_bulut_oncesi.py
+*_yedek.py
+main_bulut_oncesi.py

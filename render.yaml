@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: elif-ai-companion
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python main.py
+    healthCheckPath: /health
+    envVars:
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: ELIF_ACCESS_PASSWORD
+        sync: false
